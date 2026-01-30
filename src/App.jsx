@@ -166,9 +166,20 @@ export default function App() {
     }));
   };
 
+  // Statistical Calculations
+  const todayStr = new Date().toISOString().split('T')[0];
+
+  // Helper to filter by date
+  const isToday = (dateStr) => dateStr && dateStr.startsWith(todayStr);
+
   const statPending = filteredEmails.filter(e => e.status === 'pending_review' || e.status === 'unread').length;
+  const statPendingToday = filteredEmails.filter(e => (e.status === 'pending_review' || e.status === 'unread') && isToday(e.receivedAt)).length;
+
   const statProcessed = filteredEmails.filter(e => e.status === 'processed').length;
+  const statProcessedToday = filteredEmails.filter(e => e.status === 'processed' && isToday(e.receivedAt)).length;
+
   const statTotal = filteredEmails.length;
+  const statTotalToday = filteredEmails.filter(e => isToday(e.receivedAt)).length;
 
   const fetchEmails = async () => {
     setIsLoadingEmails(true);
@@ -849,9 +860,9 @@ export default function App() {
         <main className="flex-1 overflow-auto p-6">
           {(activeTab === 'dashboard' || activeTab === 'review') && (
             <div className="grid grid-cols-3 gap-6 mb-6">
-              <StatCard title="今日邮件总量" value={statTotal} icon={<Mail className="text-blue-500" />} bg="bg-blue-50" />
-              <StatCard title="待人工审核" value={statPending} icon={<AlertTriangle className="text-orange-500" />} bg="bg-orange-50" urgent={statPending > 0} />
-              <StatCard title="已处理" value={statProcessed} icon={<CheckCircle className="text-green-500" />} bg="bg-green-50" />
+              <StatCard title="邮件总量 (今日/全部)" value={`${statTotalToday} / ${statTotal}`} icon={<Mail className="text-blue-500" />} bg="bg-blue-50" />
+              <StatCard title="待人工审核 (今日/全部)" value={`${statPendingToday} / ${statPending}`} icon={<AlertTriangle className="text-orange-500" />} bg="bg-orange-50" urgent={statPending > 0} />
+              <StatCard title="已处理 (今日/全部)" value={`${statProcessedToday} / ${statProcessed}`} icon={<CheckCircle className="text-green-500" />} bg="bg-green-50" />
             </div>
           )}
 
@@ -1907,9 +1918,23 @@ export default function App() {
 
 function NavItem({ icon, label, count, active, onClick, alert }) {
   return (
-    <button onClick={onClick} className={`w-full flex items-center justify-between px-4 py-2 rounded-lg text-sm transition-colors ${active ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-white'}`}>
-      <div className="flex items-center gap-3">{icon}<span>{label}</span></div>
-      {count > 0 && <span className={`px-2 py-0.5 rounded-full text-xs ${active ? 'bg-white text-blue-600' : 'bg-slate-700'}`}>{count}</span>}
+    <button
+      onClick={onClick}
+      className={`w-full flex items-center justify-between px-3 py-2 rounded-lg transition-all duration-200 ${active
+          ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
+          : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+        }`}
+    >
+      <div className="flex items-center gap-3">
+        {icon}
+        <span className="text-sm font-medium">{label}</span>
+      </div>
+      {(count !== undefined || alert) && (
+        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${alert ? 'bg-red-500 text-white animate-pulse' : 'bg-slate-700 text-slate-300'
+          }`}>
+          {count || 0}
+        </span>
+      )}
     </button>
   );
 }
@@ -1917,8 +1942,16 @@ function NavItem({ icon, label, count, active, onClick, alert }) {
 function StatCard({ title, value, icon, urgent, bg }) {
   return (
     <div className={`p-4 rounded-xl border flex items-center justify-between ${bg} ${urgent ? 'border-red-200' : ''}`}>
-      <div><div className="text-xs text-gray-500">{title}</div><div className="text-2xl font-bold">{value}</div></div>
-      <div className="p-2 rounded-full bg-white/50">{icon}</div>
+      <div>
+        <div className="text-[10px] uppercase font-black text-gray-400 tracking-wider mb-1">{title}</div>
+        <div className="flex items-baseline gap-1">
+          <span className="text-2xl font-black">{value.includes('/') ? value.split('/')[0] : value}</span>
+          {value.includes('/') && (
+            <span className="text-xs text-gray-400 font-bold">/ {value.split('/')[1].trim()}</span>
+          )}
+        </div>
+      </div>
+      <div className="p-2 rounded-xl bg-white/80 shadow-sm border border-white/50">{icon}</div>
     </div>
   );
 }

@@ -419,6 +419,20 @@ def clean_html(html_content):
         clean = re.compile('<.*?>')
         return re.sub(clean, '', html_content)
 
+def sanitize_filename(filename):
+    """Remove characters that are invalid for Windows filenames."""
+    if not filename:
+        return "unnamed_attachment"
+    # Replace invalid chars with underscore
+    sanitized = re.sub(r'[\\/*?:"<>|]', "_", filename)
+    # Remove any non-printable or control characters
+    sanitized = "".join(c for c in sanitized if c.isprintable())
+    # Truncate length if too long for Windows path limits
+    if len(sanitized) > 150:
+        base, ext = os.path.splitext(sanitized)
+        sanitized = base[:140] + ext
+    return sanitized.strip()
+
 @app.get("/poll-emails")
 def poll_emails(fetch_mode: str = "all"):
     """
@@ -475,29 +489,53 @@ def poll_emails(fetch_mode: str = "all"):
                     # Capture Attachments
                     msg_attachments = []
                     for att in msg.attachments:
-                        # Create a unique filename to avoid collisions
-                        # Format: uid_account_filename
-                        safe_acc = user.split('@')[0]
-                        unique_filename = f"{msg.uid}_{safe_acc}_{att.filename}"
-                        file_save_path = os.path.join("attachments", unique_filename)
-                        
-                        # Save the file content
-                        with open(file_save_path, "wb") as f:
-                            f.write(att.payload)
-                        
-                        msg_attachments.append({
-                            "filename": att.filename,
-                            "storedName": unique_filename,
-                            "contentType": att.content_type,
-                            "size": att.size
-                        })
+                        try:
+                            # Create a unique filename to avoid collisions
+                            safe_acc = user.split('@')[0]
+                            # Sanitize the filename to prevent [Errno 22] on Windows
+                            safe_filename = sanitize_filename(att.filename)
+                            unique_filename = f"{msg.uid}_{safe_acc}_{safe_filename}"
+                            
+                            # Ensure the attachments directory exists
+                            os.makedirs("attachments", exist_ok=True)
+                            
+                            file_save_path = os.path.join("attachments", unique_filename)
+                            
+                            # Save the file content
+                            with open(file_save_path, "wb") as f:
+                                f.write(att.payload)
+                            
+                            msg_attachments.append({
+                                "filename": att.filename,
+                                "storedName": unique_filename,
+                                "contentType": att.content_type,
+                                "size": att.size
+                            })
+                        except Exception as e_att:
+                            print(f"Failed to save attachment {att.filename} for msg {msg.uid}: {e_att}")
+                            # Continue with other attachments
+
+                    # Robust date handling for Windows (prevents [Errno 22] for weird dates)
+                    try:
+                        if msg.date:
+                            # Try to convert to local time
+                            received_at_dt = msg.date.astimezone() if msg.date.tzinfo else msg.date
+                            received_at = received_at_dt.strftime("%Y-%m-%d %H:%M:%S")
+                        else:
+                            received_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    except (OSError, ValueError, Exception):
+                        # Fallback for years < 1970 or timezone issues on Windows
+                        try:
+                            received_at = msg.date.isoformat().replace("T", " ")[:19] if msg.date else datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                        except:
+                            received_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
                     email_obj = {
                         "id": str(msg.uid),
                         "from": msg.from_,
                         "subject": msg.subject,
                         "body": body_text,
-                        "receivedAt": msg.date.astimezone().strftime("%Y-%m-%d %H:%M:%S"),
+                        "receivedAt": received_at,
                         "status": "unread",
                         "aiAnalysis": None,
                         "message_id": message_id,
@@ -509,8 +547,11 @@ def poll_emails(fetch_mode: str = "all"):
                     if database.save_email(email_obj):
                         new_total += 1
         except Exception as e:
-            err_msg = f"IMAP Error for {user}: {e}"
+            import traceback
+            error_type = type(e).__name__
+            err_msg = f"IMAP Error for {user} [{error_type}]: {e}"
             print(err_msg)
+            traceback.print_exc()
             errors.append(err_msg)
                 
     all_emails = database.get_all_emails()
