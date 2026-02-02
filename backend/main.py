@@ -445,8 +445,25 @@ def poll_emails(fetch_mode: str = "all"):
     new_total = 0
     errors = []
     
-    from datetime import date, timedelta
-    since_date = date.today() - timedelta(days=1)
+    from datetime import datetime, timedelta
+    
+    # Calculate search range based on today's weekday
+    # 1. If Monday, look back to Friday 5:00 PM (17:00)
+    # 2. Others, look back 24 hours
+    now = datetime.now()
+    now_aware = now.astimezone()
+    is_monday = now.weekday() == 0
+    
+    if is_monday:
+        # Since Friday 5:00 PM
+        friday = now_aware - timedelta(days=3)
+        since_dt = friday.replace(hour=17, minute=0, second=0, microsecond=0)
+    else:
+        # Since 24 hours ago
+        since_dt = now_aware - timedelta(hours=24)
+        
+    # IMAP SINCE query only supports dates, so we fetch from the date and filter by time in the loop
+    search_date = since_dt.date()
     
     for acc in accounts:
         user = acc['user']
@@ -454,14 +471,14 @@ def poll_emails(fetch_mode: str = "all"):
         try:
             with MailBox(IMAP_SERVER).login(user, pwd) as mailbox:
                 # Use imap_tools AND criteria for better compatibility
-                # Fallback mechanism for robust fetching
                 try:
                     if fetch_mode == "unread":
-                        criteria = AND(date_gte=since_date, seen=False)
+                        criteria = AND(date_gte=search_date, seen=False)
                     else:
-                        criteria = AND(date_gte=since_date)
+                        criteria = AND(date_gte=search_date)
                     
-                    msgs = mailbox.fetch(criteria, reverse=True)
+                    # mark_seen=False ensures that fetching doesn't mark the email as READ on the server
+                    msgs = mailbox.fetch(criteria, reverse=True, mark_seen=False)
                 except Exception as e_search:
                     print(f"Standard fetch failed for {user}: {e_search}. Trying fallback...")
                     # Fallback: Fetch limit 20, no date filter if date parsing fails
@@ -469,9 +486,14 @@ def poll_emails(fetch_mode: str = "all"):
                         criteria = AND(seen=False)
                     else:
                         criteria = "ALL"
-                    msgs = mailbox.fetch(criteria, limit=20, reverse=True)
+                    msgs = mailbox.fetch(criteria, limit=20, reverse=True, mark_seen=False)
                 
                 for msg in msgs:
+                    # Precise time filtering (since IMAP SINCE only does date)
+                    msg_date_aware = msg.date.astimezone() if msg.date.tzinfo else msg.date.replace(tzinfo=now_aware.tzinfo)
+                    if msg_date_aware < since_dt:
+                        continue
+
                     message_id = msg.headers.get('message-id', [None])[0]
                     references = msg.headers.get('references', [None])[0]
                     in_reply_to = msg.headers.get('in-reply-to', [None])[0]
@@ -561,6 +583,7 @@ def poll_emails(fetch_mode: str = "all"):
         "total_emails": len(all_emails), 
         "errors": errors if errors else None
     }
+
 
 @app.get("/emails")
 def get_emails():

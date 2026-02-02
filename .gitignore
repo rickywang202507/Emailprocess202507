@@ -47,3 +47,5 @@ node_modules/
 dist/
 
 
+# Attachments
+backend/attachments/
