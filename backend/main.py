@@ -146,6 +146,13 @@ class TaskSchema(BaseModel):
 class TaskStatusUpdate(BaseModel):
     status: str
 
+class TaskUpdateSchema(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    priority: Optional[str] = None
+    status: Optional[str] = None
+    due_date: Optional[str] = None
+
 # --- Templates Routes ---
 @app.get("/templates")
 def get_templates():
@@ -1067,8 +1074,8 @@ def create_task(task: TaskSchema):
     return {"status": "success"}
 
 @app.patch("/tasks/{task_id}")
-def update_task(task_id: int, update: TaskStatusUpdate):
-    database.update_task_status(task_id, update.status)
+def update_task_route(task_id: int, update: TaskUpdateSchema):
+    database.update_task(task_id, update.dict(exclude_unset=True))
     return {"status": "success"}
 
 @app.delete("/tasks/{task_id}")

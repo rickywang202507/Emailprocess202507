@@ -131,6 +131,7 @@ export default function App() {
   const [isKBManagerOpen, setIsKBManagerOpen] = useState(false);
   const [attAnalysis, setAttAnalysis] = useState(null);
   const [editingTemplate, setEditingTemplate] = useState(null);
+  const [editingTask, setEditingTask] = useState(null);
 
   const safeEmails = Array.isArray(emails) ? emails : [];
 
@@ -753,6 +754,19 @@ export default function App() {
         body: JSON.stringify({ status: newStatus })
       });
       fetchTasks();
+    } catch (e) { alert("更新失败"); }
+  };
+
+  const handleUpdateTask = async () => {
+    if (!editingTask) return;
+    try {
+      await fetch(`http://localhost:8010/tasks/${editingTask.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(editingTask)
+      });
+      fetchTasks();
+      setEditingTask(null);
     } catch (e) { alert("更新失败"); }
   };
 
@@ -1613,9 +1627,14 @@ export default function App() {
                             <span className="text-[10px] text-gray-300">创建于: {t.created_at}</span>
                           </div>
                         </div>
-                        <button onClick={() => handleDeleteTask(t.id)} className="p-2 text-gray-300 hover:text-red-500 transition-colors">
-                          <Trash2 size={16} />
-                        </button>
+                        <div className="flex gap-2">
+                          <button onClick={() => setEditingTask(t)} className="p-2 text-gray-300 hover:text-blue-500 transition-colors" title="编辑任务">
+                            <Edit size={16} />
+                          </button>
+                          <button onClick={() => handleDeleteTask(t.id)} className="p-2 text-gray-300 hover:text-red-500 transition-colors" title="删除任务">
+                            <Trash2 size={16} />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -1758,6 +1777,54 @@ export default function App() {
                   >
                     保存修改
                   </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Task Edit Modal */}
+          {editingTask && (
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[250] flex items-center justify-center p-4">
+              <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl animate-in zoom-in-95 duration-200">
+                <div className="p-6 border-b flex justify-between items-center bg-gray-50">
+                  <h3 className="font-bold text-lg flex items-center gap-2">
+                    <Edit size={18} className="text-blue-600" /> 修改任务
+                  </h3>
+                  <button onClick={() => setEditingTask(null)} className="text-gray-400 hover:text-gray-600 px-2 text-2xl">×</button>
+                </div>
+                <div className="p-6 space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-400 uppercase mb-2">任务标题</label>
+                    <input
+                      type="text"
+                      className="w-full border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                      value={editingTask.title}
+                      onChange={e => setEditingTask({ ...editingTask, title: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-400 uppercase mb-2">描述</label>
+                    <textarea
+                      className="w-full border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none h-32"
+                      value={editingTask.description || ""}
+                      onChange={e => setEditingTask({ ...editingTask, description: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-400 uppercase mb-2">优先级</label>
+                    <select
+                      className="w-full border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                      value={editingTask.priority || "Normal"}
+                      onChange={e => setEditingTask({ ...editingTask, priority: e.target.value })}
+                    >
+                      <option value="Normal">普通 (Normal)</option>
+                      <option value="High">紧急 (High)</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="p-6 border-t bg-gray-50 flex justify-end gap-3 rounded-b-2xl">
+                  <button onClick={() => setEditingTask(null)} className="px-5 py-2 text-sm font-bold text-gray-500 hover:text-gray-700 transition-colors">取消</button>
+                  <button onClick={handleUpdateTask} className="px-6 py-2 bg-blue-600 text-white rounded-lg text-sm font-bold hover:bg-blue-700 shadow-md transition-all active:scale-95">保存修改</button>
                 </div>
               </div>
             </div>

@@ -550,6 +550,30 @@ def update_task_status(task_id, status):
     conn.commit()
     conn.close()
 
+def update_task(task_id, task_dict):
+    conn = sqlite3.connect(DB_NAME, timeout=30)
+    c = conn.cursor()
+    
+    fields = []
+    params = []
+    # Allowed fields to update
+    allowed = ['title', 'description', 'priority', 'status', 'due_date']
+    for k, v in task_dict.items():
+        if k in allowed:
+            fields.append(f"{k} = ?")
+            params.append(v)
+    
+    if not fields:
+        conn.close()
+        return False
+        
+    params.append(task_id)
+    query = f"UPDATE tasks SET {', '.join(fields)} WHERE id = ?"
+    c.execute(query, params)
+    conn.commit()
+    conn.close()
+    return True
+
 def delete_task(task_id):
     conn = sqlite3.connect(DB_NAME, timeout=30)
     c = conn.cursor()
