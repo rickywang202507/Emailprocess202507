@@ -261,10 +261,11 @@ def batch_approve_route(request: BatchApprovalRequest):
         return {"status": "error", "message": str(e)}
 
 @app.post("/mark-dry-run")
-def mark_dry_run_route(emailId: str, accountOwner: str):
-    """Mark an email as dry run mode."""
+async def mark_dry_run_route(emailId: str, accountOwner: str, request: Optional[ProcessingRequest] = None):
+    """Mark an email as dry run mode and save its analysis results."""
     try:
-        database.mark_email_as_dry_run(emailId, accountOwner)
+        analysis = request.dict() if request else None
+        database.mark_email_as_dry_run(emailId, accountOwner, analysis=analysis)
         database.log_event("DRY_RUN_MARKED", emailId, f"Email marked as dry run for {accountOwner}")
         return {"status": "success"}
     except Exception as e:

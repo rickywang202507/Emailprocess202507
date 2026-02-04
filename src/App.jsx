@@ -137,13 +137,11 @@ export default function App() {
   // Calculate unique accounts from emails
   const accountsList = ['all', ...new Set(safeEmails.map(e => e.accountOwner).filter(Boolean))];
 
-  // Filter emails based on selected account AND dashboard filter
-  const filteredEmails = safeEmails.filter(e => {
-    // 1. Account Filter
-    const matchAccount = activeAccount === 'all' || e.accountOwner === activeAccount;
-    if (!matchAccount) return false;
+  // 1. Account Filtered Emails (All emails for the selected account)
+  const accountEmails = safeEmails.filter(e => activeAccount === 'all' || e.accountOwner === activeAccount);
 
-    // 2. Status Filter
+  // 2. Dashboard Filtered Emails (Filtered by account AND status for the 'All Emails' tab)
+  const filteredEmails = accountEmails.filter(e => {
     if (dashboardFilter === 'all') return true;
     if (dashboardFilter === 'pending') return e.status !== 'processed';
     if (dashboardFilter === 'resolved') return e.status === 'processed' && !e.sentReply;
@@ -166,31 +164,47 @@ export default function App() {
     }));
   };
 
-  // Statistical Calculations
+  // Statistical Calculations (Always based on account total, ignoring list filters)
   const todayStr = new Date().toISOString().split('T')[0];
 
   // Helper to filter by date
   const isToday = (dateStr) => dateStr && dateStr.startsWith(todayStr);
 
-  const statPending = filteredEmails.filter(e => e.status === 'pending_review' || e.status === 'unread').length;
-  const statPendingToday = filteredEmails.filter(e => (e.status === 'pending_review' || e.status === 'unread') && isToday(e.receivedAt)).length;
+  const statPending = accountEmails.filter(e => e.status === 'pending_review' || e.status === 'unread').length;
+  const statPendingToday = accountEmails.filter(e => (e.status === 'pending_review' || e.status === 'unread') && isToday(e.receivedAt)).length;
 
-  const statProcessed = filteredEmails.filter(e => e.status === 'processed').length;
-  const statProcessedToday = filteredEmails.filter(e => e.status === 'processed' && isToday(e.receivedAt)).length;
+  const statProcessed = accountEmails.filter(e => e.status === 'processed').length;
+  const statProcessedToday = accountEmails.filter(e => e.status === 'processed' && isToday(e.receivedAt)).length;
 
-  const statTotal = filteredEmails.length;
-  const statTotalToday = filteredEmails.filter(e => isToday(e.receivedAt)).length;
+  const statTotal = accountEmails.length;
+  const statTotalToday = accountEmails.filter(e => isToday(e.receivedAt)).length;
 
+  // Light refresh from LOCAL database only
   const fetchEmails = async () => {
     setIsLoadingEmails(true);
     try {
-      await fetch(`http://localhost:8010/poll-emails?fetch_mode=${fetchMode}`);
       const res = await fetch('http://localhost:8010/emails');
       const data = await res.json();
       if (Array.isArray(data)) setEmails(data);
+    } catch (err) {
+      console.error("Failed to fetch emails from DB", err);
     } finally {
       setIsLoadingEmails(false);
       fetchPendingDrafts();
+    }
+  };
+
+  // Heavy sync from IMAP server
+  const syncEmails = async () => {
+    setIsLoadingEmails(true);
+    try {
+      console.log("🔄 Starting IMAP sync...");
+      await fetch(`http://localhost:8010/poll-emails?fetch_mode=${fetchMode}`);
+      await fetchEmails(); // After poll, reload from local DB
+    } catch (err) {
+      console.error("IMAP Sync failed", err);
+    } finally {
+      setIsLoadingEmails(false);
     }
   };
 
@@ -248,6 +262,7 @@ export default function App() {
     try {
       const res = await fetch('http://localhost:8010/pending-drafts');
       const data = await res.json();
+      console.log("fetchPendingDrafts response:", data.status, "count:", data.count, "drafts:", data.drafts?.length);
       if (data.status === 'success') setPendingDrafts(data.drafts);
     } catch (err) {
       console.error("Failed to fetch pending drafts", err);
@@ -282,7 +297,8 @@ export default function App() {
 
       if (data.status === 'success') {
         alert('✅ 草稿已拒绝');
-        fetchPendingDrafts();
+        await fetchPendingDrafts();
+        await fetchEmails(); // Refresh email list to update status
       } else {
         alert(`❌ 操作失败: ${data.detail || data.message}`);
       }
@@ -294,15 +310,46 @@ export default function App() {
 
   const handleResetEmail = async (draft) => {
     if (!confirm("确定要重置此邮件进行重新评测吗？(这会清除当前的草稿)")) return;
+
+    // Log state BEFORE reset
+    console.log("=== RESET EMAIL DEBUG ===");
+    console.log("Resetting email:", draft.id, draft.accountOwner);
+    console.log("Pending drafts BEFORE reset:", pendingDrafts.length, pendingDrafts.map(d => d.id));
+
     try {
       const res = await fetch(`http://localhost:8010/reset-email?emailId=${draft.id}&accountOwner=${draft.accountOwner}`, { method: 'POST' });
       const data = await res.json();
 
       if (data.status === 'success') {
-        alert('✅ 邮件已重置，可以重新处理');
-        fetchPendingDrafts();
-        fetchEmails();
+        console.log("Reset successful, refreshing data...");
+
+        // Clear selected email if it was the one being reset
+        if (selectedEmail && selectedEmail.id === draft.id) {
+          console.log("Clearing selectedEmail");
+          setSelectedEmail(null);
+        }
+
+        // Clear viewing processed modal if it was the one being reset
+        if (viewingProcessed && viewingProcessed.id === draft.id) {
+          console.log("Clearing viewingProcessed");
+          setViewingProcessed(null);
+        }
+
+        // Refresh all data to ensure UI is in sync
+        console.log("Fetching pending drafts...");
+        await fetchPendingDrafts();
+        console.log("Fetching emails...");
+        await fetchEmails();
+        console.log("Fetching logs...");
+        await fetchLogs();
+
+        // Log state AFTER reset
+        console.log("Data refresh complete");
+        console.log("=== END RESET DEBUG ===");
+
+        alert('✅ 邮件已重置，可以重新处理\\n\\n邮件已移至"待处理"标签页，您可以重新分析该邮件。');
       } else {
+        console.error("Reset failed:", data);
         alert(`❌ 重置失败: ${data.detail || data.message}`);
       }
     } catch (err) {
@@ -320,7 +367,8 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ emails: selected })
       });
-      fetchPendingDrafts();
+      await fetchPendingDrafts();
+      await fetchEmails(); // Refresh email list to update status
     } catch (err) {
       console.error("Batch approve failed", err);
     }
@@ -336,7 +384,8 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ emails: selected })
       });
-      fetchPendingDrafts();
+      await fetchPendingDrafts();
+      await fetchEmails(); // Refresh email list to update status
     } catch (err) {
       console.error("Batch reject failed", err);
     }
@@ -375,7 +424,7 @@ export default function App() {
     fetchKbStatus();
   }, []);
 
-  // Auto-refresh emails and drafts every 10 seconds
+  // Auto-refresh data and potentially trigger processing every 10 seconds
   useEffect(() => {
     const interval = setInterval(() => {
       fetchEmails();
@@ -383,10 +432,16 @@ export default function App() {
       fetchLogs();
       fetchTasks();
       fetchTemplates();
+
+      // If Auto-Process is enabled, trigger the background processing
+      if (config.autoProcessNewEmails) {
+        fetch('http://localhost:8010/auto-trigger-processing', { method: 'POST' })
+          .catch(err => console.error("Auto-processing error", err));
+      }
     }, 10000); // 10 seconds
 
     return () => clearInterval(interval); // Cleanup on unmount
-  }, []);
+  }, [config.autoProcessNewEmails]); // Re-run if toggle changes
 
   const handleSelectEmail = async (email) => {
     setSelectedEmail(email);
@@ -565,8 +620,31 @@ export default function App() {
 
             if (config.dryRunMode) {
               // DRY RUN: Don't send, just prepare and mark as pending draft
-              // New endpoint to mark as dry run (this also sets status to 'processed' in DB)
-              await fetch(`http://localhost:8010/mark-dry-run?emailId=${e.id}&accountOwner=${e.accountOwner}`, { method: 'POST' });
+              console.log("🔵 DRY RUN MODE: Marking email as dry run and persisting analysis", {
+                emailId: e.id,
+                accountOwner: e.accountOwner
+              });
+
+              const markRes = await fetch(`http://localhost:8010/mark-dry-run?emailId=${e.id}&accountOwner=${e.accountOwner}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  emailId: e.id,
+                  emailSubject: e.subject,
+                  emailBody: e.body,
+                  draftReply: replyContent,
+                  category: data.category,
+                  intent: data.intent,
+                  confidence: confidence,
+                  isUrgent: data.isUrgent,
+                  requiresReply: data.requiresReply,
+                  sourcesUsed: data.sourcesUsed || [],
+                  ragSources: data.ragSources || []
+                })
+              });
+
+              const markData = await markRes.json();
+              console.log("🔵 Mark dry run response:", markData);
 
               fetchPendingDrafts(); // Refresh the list
 
@@ -852,7 +930,7 @@ export default function App() {
             </button>
           </div>
           <div className="flex gap-3">
-            <button onClick={simulateNewEmail} className="px-4 py-2 border rounded-md text-sm hover:bg-gray-50 flex items-center gap-2"><RefreshCw size={14} /> 刷新</button>
+            <button onClick={syncEmails} className="px-4 py-2 border rounded-md text-sm hover:bg-gray-50 flex items-center gap-2 transition-all active:scale-95"><RefreshCw size={14} className={isLoadingEmails ? 'animate-spin' : ''} /> 同步邮箱</button>
             <button onClick={processEmails} className="px-4 py-2 bg-blue-600 text-white rounded-md text-sm hover:bg-blue-700 flex items-center gap-2"><Zap size={14} /> 规则引擎</button>
           </div>
         </header>
@@ -1068,28 +1146,28 @@ export default function App() {
                   <div className="text-xs font-bold text-gray-700">邮件筛选:</div>
                   <div className="flex gap-2">
                     <button
-                      onClick={() => { setFetchMode('all'); fetchEmails(); }}
+                      onClick={() => { setFetchMode('all'); syncEmails(); }}
                       className={`px-3 py-1 text-xs font-bold rounded-md transition-all ${fetchMode === 'all'
                         ? 'bg-blue-600 text-white shadow-md'
                         : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'
                         }`}
                     >
-                      所有邮件
+                      同步所有
                     </button>
                     <button
-                      onClick={() => { setFetchMode('unread'); fetchEmails(); }}
+                      onClick={() => { setFetchMode('unread'); syncEmails(); }}
                       className={`px-3 py-1 text-xs font-bold rounded-md transition-all ${fetchMode === 'unread'
                         ? 'bg-blue-600 text-white shadow-md'
                         : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'
                         }`}
                     >
-                      仅未读
+                      同步未读
                     </button>
                   </div>
                 </div>
                 <div className="p-4 bg-gray-50 border-b font-bold">审核队列 ({statPending})</div>
                 <div className="flex-1 overflow-auto divide-y">
-                  {filteredEmails.filter(e => e.status !== 'processed').map(e => (
+                  {accountEmails.filter(e => e.status !== 'processed' || (e.approvalStatus === 'pending' && e.dryRunMode)).map(e => (
                     <div key={e.id} id={`review-item-${e.id}`} onClick={() => handleSelectEmail(e)} className={`p-4 cursor-pointer hover:bg-blue-50 transition-all ${selectedEmail?.id === e.id ? 'bg-blue-50 border-l-4 border-blue-500' : ''} ${e.aiAnalysis?.isUrgent ? 'border-red-400 border-l-4 bg-red-50' : ''} ${!e.isRead ? 'bg-blue-50/20' : ''}`}>
                       <div className="flex justify-between items-start mb-1 gap-2">
                         <div className="flex items-center gap-2 flex-1">
@@ -1727,6 +1805,18 @@ export default function App() {
                     <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${config.dryRunMode ? 'left-7' : 'left-1'}`} />
                   </button>
                 </div>
+                <div className="flex items-center justify-between p-4 bg-green-50 rounded-lg border border-green-100">
+                  <div>
+                    <div className="font-bold text-green-900">开启新邮件自动处理 (Auto-Process)</div>
+                    <div className="text-xs text-green-700">开启后，系统每隔10秒会自动分析并处理新到达的未读邮件。</div>
+                  </div>
+                  <button
+                    onClick={() => setConfig({ ...config, autoProcessNewEmails: !config.autoProcessNewEmails })}
+                    className={`w-12 h-6 rounded-full transition-colors relative ${config.autoProcessNewEmails ? 'bg-green-600' : 'bg-gray-300'}`}
+                  >
+                    <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${config.autoProcessNewEmails ? 'left-7' : 'left-1'}`} />
+                  </button>
+                </div>
                 <div>
                   <label className="block text-sm font-bold text-gray-700 mb-2">邮件签名</label>
                   <input
@@ -1921,8 +2011,8 @@ function NavItem({ icon, label, count, active, onClick, alert }) {
     <button
       onClick={onClick}
       className={`w-full flex items-center justify-between px-3 py-2 rounded-lg transition-all duration-200 ${active
-          ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
-          : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+        ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20'
+        : 'text-slate-400 hover:bg-slate-800 hover:text-white'
         }`}
     >
       <div className="flex items-center gap-3">

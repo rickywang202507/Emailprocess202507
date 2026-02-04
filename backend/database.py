@@ -625,20 +625,19 @@ def reject_draft(email_id, account_owner):
     conn.close()
     return True
 
+@safe_db_operation
 def reset_email(email_id, account_owner):
     """Reset an email to unread/no-analysis state for re-evaluation."""
-    conn = sqlite3.connect(DB_NAME, timeout=30)
-    c = conn.cursor()
-    c.execute("""
-        UPDATE emails 
-        SET status = 'unread', 
-            ai_analysis = NULL, 
-            dry_run_mode = 0, 
-            approval_status = 'pending'
-        WHERE id = ? AND account_owner = ?
-    """, (email_id, account_owner))
-    conn.commit()
-    conn.close()
+    with get_db_connection() as conn:
+        c = conn.cursor()
+        c.execute("""
+            UPDATE emails 
+            SET status = 'unread', 
+                ai_analysis = NULL, 
+                dry_run_mode = 0, 
+                approval_status = 'pending'
+            WHERE id = ? AND account_owner = ?
+        """, (email_id, account_owner))
     return True
 
 def batch_approve_drafts(email_ids_with_owners):
@@ -669,15 +668,29 @@ def batch_reject_drafts(email_ids_with_owners):
     conn.close()
     return True
 
-def mark_email_as_dry_run(email_id, account_owner):
-    """Mark an email as dry run mode (won't auto-send)."""
-    conn = sqlite3.connect(DB_NAME, timeout=30)
-    c = conn.cursor()
-    c.execute("""
-        UPDATE emails 
-        SET dry_run_mode = 1, approval_status = 'pending', status = 'processed'
-        WHERE id = ? AND account_owner = ?
-    """, (email_id, account_owner))
-    conn.commit()
-    conn.close()
+@safe_db_operation
+def mark_email_as_dry_run(email_id, account_owner, analysis=None):
+    """Mark an email as dry run mode (won't auto-send) and persist analysis."""
+    with get_db_connection() as conn:
+        c = conn.cursor()
+        
+        analysis_json = json.dumps(analysis) if analysis else None
+        sent_reply = analysis.get('draftReply') if analysis else None
+        
+        if analysis_json:
+            c.execute("""
+                UPDATE emails 
+                SET dry_run_mode = 1, 
+                    approval_status = 'pending', 
+                    status = 'processed',
+                    ai_analysis = ?,
+                    sent_reply = COALESCE(?, sent_reply)
+                WHERE id = ? AND account_owner = ?
+            """, (analysis_json, sent_reply, email_id, account_owner))
+        else:
+            c.execute("""
+                UPDATE emails 
+                SET dry_run_mode = 1, approval_status = 'pending', status = 'processed'
+                WHERE id = ? AND account_owner = ?
+            """, (email_id, account_owner))
     return True
