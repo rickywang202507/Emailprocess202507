@@ -541,7 +541,10 @@ export default function App() {
         ...(selectedEmail.aiAnalysis || {}),
         draftReply: result,
         sourcesUsed: Array.isArray(data.sourcesUsed) ? data.sourcesUsed : [],
-        ragSources: Array.isArray(data.ragSources) ? data.ragSources : []
+        ragSources: Array.isArray(data.ragSources) ? data.ragSources : [],
+        matchedTemplate: data.matchedTemplate,
+        templateAttachments: data.matchedTemplate ? data.matchedTemplate.attachments : [],
+        useTemplate: data.useTemplate
       }
     };
     setSelectedEmail(updated);
@@ -598,7 +601,9 @@ export default function App() {
             intent: data.intent || "",
             requiresReply: data.requiresReply ?? true,
             sourcesUsed: data.sourcesUsed || [],
-            ragSources: data.ragSources || []
+            ragSources: data.ragSources || [],
+            useTemplate: data.useTemplate,
+            templateAttachments: data.matchedTemplate ? data.matchedTemplate.attachments : []
           }
         };
 
@@ -1391,23 +1396,45 @@ export default function App() {
                         </label>
                       </div>
 
-                      {/* Knowledge Base Sources - Enhanced Safety */}
-                      {selectedEmail?.aiAnalysis && (selectedEmail.aiAnalysis.sourcesUsed?.length > 0 || selectedEmail.aiAnalysis.ragSources?.length > 0) && (
-                        <div className="mb-4 px-4 py-2 bg-blue-50/50 border border-blue-100 rounded-lg animate-in slide-in-from-top-2 duration-300">
-                          <div className="flex items-center gap-1.5 text-[9px] font-black text-blue-600 uppercase tracking-widest mb-2">
-                            <BookOpen size={12} strokeWidth={3} /> {selectedEmail.aiAnalysis.sourcesUsed?.length > 0 ? "参考知识库文档" : "相关参考资料 (RAG命中)"}
+                      {/* AI Context Indicators: Template OR RAG */}
+                      {selectedEmail?.aiAnalysis?.useTemplate ? (
+                        /* Template Match Indicator */
+                        <div className="mb-4 px-4 py-2 bg-purple-50/50 border border-purple-100 rounded-lg animate-in slide-in-from-top-2 duration-300">
+                          <div className="flex items-center gap-1.5 text-[9px] font-black text-purple-600 uppercase tracking-widest mb-2">
+                            <Sparkles size={12} strokeWidth={3} /> 触发智能模版: {selectedEmail.aiAnalysis.matchedTemplate?.name || "Keyword Match"}
                           </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {(selectedEmail.aiAnalysis.sourcesUsed?.length > 0
-                              ? selectedEmail.aiAnalysis.sourcesUsed
-                              : (selectedEmail.aiAnalysis.ragSources || [])
-                            ).map((src, idx) => (
-                              <span key={idx} className="bg-white border border-blue-200 text-blue-700 px-2 py-0.5 rounded text-[10px] font-bold shadow-sm flex items-center gap-1.5 hover:bg-blue-50 transition-colors cursor-default">
-                                <FileText size={10} className="text-blue-400" /> {src}
-                              </span>
-                            ))}
+                          <div className="text-xs text-gray-500 italic mb-2 border-l-2 border-purple-200 pl-2">
+                            "{selectedEmail.aiAnalysis.matchedTemplate?.content?.substring(0, 60)}..."
                           </div>
+                          {selectedEmail.aiAnalysis.templateAttachments?.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 mt-1">
+                              {selectedEmail.aiAnalysis.templateAttachments.map((att, idx) => (
+                                <span key={idx} className="bg-white border border-purple-200 text-purple-700 px-2 py-0.5 rounded text-[10px] font-bold shadow-sm flex items-center gap-1.5">
+                                  <Paperclip size={10} className="text-purple-400" /> {att.name}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
+                      ) : (
+                        /* RAG / Knowledge Base Indicator */
+                        (selectedEmail?.aiAnalysis?.sourcesUsed?.length > 0 || selectedEmail?.aiAnalysis?.ragSources?.length > 0) && (
+                          <div className="mb-4 px-4 py-2 bg-blue-50/50 border border-blue-100 rounded-lg animate-in slide-in-from-top-2 duration-300">
+                            <div className="flex items-center gap-1.5 text-[9px] font-black text-blue-600 uppercase tracking-widest mb-2">
+                              <BookOpen size={12} strokeWidth={3} /> {selectedEmail.aiAnalysis.sourcesUsed?.length > 0 ? "参考知识库文档" : "相关参考资料 (RAG命中)"}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {(selectedEmail.aiAnalysis.sourcesUsed?.length > 0
+                                ? selectedEmail.aiAnalysis.sourcesUsed
+                                : (selectedEmail.aiAnalysis.ragSources || [])
+                              ).map((src, idx) => (
+                                <span key={idx} className="bg-white border border-blue-200 text-blue-700 px-2 py-0.5 rounded text-[10px] font-bold shadow-sm flex items-center gap-1.5 hover:bg-blue-50 transition-colors cursor-default">
+                                  <FileText size={10} className="text-blue-400" /> {src}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )
                       )}
 
                       <textarea

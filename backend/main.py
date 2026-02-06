@@ -681,7 +681,8 @@ async def auto_trigger_processing():
                             "intent": "Auto-Template Match" if is_auto_match else analysis_result.get('intent', ''),
                             "sourcesUsed": analysis_result.get('sourcesUsed', []),
                             "ragSources": analysis_result.get('ragSources', []),
-                            "templateAttachments": attachments  # Persist attachments for later sending
+                            "templateAttachments": attachments,  # Persist attachments for later sending
+                            "matchedTemplate": template if is_auto_match else None  # PERSIST: Save the full template object
                         }
                         # Set status to PROCESSED so it shows up in pending drafts
                         database.update_email_status(email['id'], "processed", analysis=analysis_payload)
@@ -760,9 +761,12 @@ async def analyze_email(request: ProcessingRequest):
                 matched_template = t
                 break
 
-    # 2. Retrieve RAG Context
-    # 1. RAG Search
-    rag_results = rag_service.search(f"{request.emailSubject}\n{request.emailBody}")
+    # 2. Retrieve RAG Context (CONDITIONAL)
+    # Priority: If template matched, SKIP RAG to prevent it from confusing the AI
+    rag_results = []
+    if not matched_template:
+        # Only search RAG if no template was found
+        rag_results = rag_service.search(f"{request.emailSubject}\n{request.emailBody}")
     
     # Format context for AI with clear source attribution
     context_str = ""
@@ -773,13 +777,17 @@ async def analyze_email(request: ProcessingRequest):
     template_section = ""
     if matched_template:
         template_section = f"""
-    [Candidate Template Match]:
-    A keyword rule suggested using the template "{matched_template['name']}".
+    [CRITICAL RULE]: A keyword-based template matched this email.
+    Template Name: "{matched_template['name']}"
     Template Content: "{matched_template['content']}"
     
-    TASK: Evaluate if this template is actually a good fit for the email.
-    - If it is reasonably relevant (confidence > 0.6), set 'useTemplate' to true.
-    - If it is a false positive (keyword present but context wrong meaning), set 'useTemplate' to false.
+    You MUST prioritize using this template content for 'draftReply'.
+    Only set 'useTemplate' to false if the user is explicitly asking for something completely different or if this is a clear false positive check.
+    Otherwise, SET 'useTemplate' TO TRUE and 'templateConfidence' to 0.9+.
+    
+    [CRITICAL]: If you set 'useTemplate' to TRUE, you MUST return the 'Template Content' EXACTLY AS IS in the 'draftReply' field. 
+    DO NOT rewrite it. DO NOT paraphrase it. 
+    Only replace simple placeholders like {{name}} if obvious from context, otherwise keep it verbatim.
     """
 
     # Retrieve Dynamic Persona Settings
@@ -830,6 +838,11 @@ async def analyze_email(request: ProcessingRequest):
     
     # Enrich the payload with RAG sources before saving
     analysis_payload["ragSources"] = list(set([r['source'] for r in rag_results])) if rag_results else []
+    
+    # Enrich the payload with matchedTemplate so frontend can display it later
+    if matched_template:
+        analysis_payload["matchedTemplate"] = matched_template
+
     # Ensure sourcesUsed is a list
     if "sourcesUsed" not in analysis_payload:
         analysis_payload["sourcesUsed"] = []
