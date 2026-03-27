@@ -599,7 +599,7 @@ def get_pending_drafts():
     c = conn.cursor()
     c.execute("""
         SELECT * FROM emails 
-        WHERE dry_run_mode = 1 AND approval_status = 'pending' AND (status = 'processed' OR status = 'pending_review')
+        WHERE dry_run_mode = 1 AND approval_status IN ('pending', 'approved') AND (status = 'processed' OR status = 'pending_review')
         ORDER BY received_at DESC
     """)
     rows = c.fetchall()

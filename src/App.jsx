@@ -300,7 +300,7 @@ export default function App() {
       const data = await res.json();
 
       if (data.status === 'success') {
-        alert(`✅ 邮件已成功发送！\n收件人: ${draft.from}\n主题: ${draft.subject}`);
+        alert(`✅ 草稿已核准！\n请不要忘记点击表格上方的【一键发送已核准】按钮正式寄出。`);
         fetchPendingDrafts();
         fetchEmails(); // Refresh email list to update status
       } else {
@@ -423,7 +423,13 @@ export default function App() {
     try {
       const res = await fetch('http://localhost:8010/send-approved-drafts', { method: 'POST' });
       const data = await res.json();
-      alert(`成果: 已成功发送 ${data.sent} 封邮件。${data.errors?.length > 0 ? ` 遇到了 ${data.errors.length} 个错误。` : ""}`);
+      
+      if (data.status === 'error') {
+        alert(`❌ 一键发送发生错误: ${data.message}`);
+      } else {
+        alert(`成果: 已成功发送 ${data.sent} 封邮件。${data.errors?.length > 0 ? ` 遇到了 ${data.errors.length} 个发送错误，请检查日志。` : ""}`);
+      }
+      
       fetchPendingDrafts();
       fetchEmails();
     } catch (err) {

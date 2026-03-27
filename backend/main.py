@@ -1,5 +1,7 @@
 import os
 import time
+import json
+import sqlite3
 import glob
 from typing import List, Optional
 from fastapi import FastAPI, HTTPException, Response
@@ -365,7 +367,7 @@ async def send_approved_drafts():
                     draft['subject'],
                     full_reply_body,
                     attachments=attachments_to_send,
-                    original_message_id=draft.get('message_id')
+                    original_message_id=dict(draft).get('message_id')
                 )
                 
                 if success:
