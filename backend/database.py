@@ -718,3 +718,193 @@ def mark_email_as_dry_run(email_id, account_owner, analysis=None):
                 WHERE id = ? AND account_owner = ?
             """, (email_id, account_owner))
     return True
+
+
+def search_emails(keyword='', from_addr='', domain='', date_from='', date_to='', status='', account_owner='', limit=200):
+    """Search emails by keyword, sender, domain, date range, and status."""
+    conn = sqlite3.connect(DB_NAME, timeout=30)
+    conn.row_factory = sqlite3.Row
+    c = conn.cursor()
+
+    conditions = []
+    params = []
+
+    if keyword:
+        conditions.append("(subject LIKE ? OR body LIKE ? OR from_addr LIKE ?)")
+        kw = f"%{keyword}%"
+        params += [kw, kw, kw]
+
+    if from_addr:
+        conditions.append("from_addr LIKE ?")
+        params.append(f"%{from_addr}%")
+
+    if domain:
+        # Match domain in the from_addr field
+        conditions.append("from_addr LIKE ?")
+        params.append(f"%@{domain}%")
+
+    if date_from:
+        conditions.append("received_at >= ?")
+        params.append(date_from)
+
+    if date_to:
+        # Add a day to make the end date inclusive
+        conditions.append("received_at <= ?")
+        params.append(date_to + " 23:59:59")
+
+    if status:
+        conditions.append("status = ?")
+        params.append(status)
+
+    if account_owner and account_owner != 'all':
+        conditions.append("account_owner = ?")
+        params.append(account_owner)
+
+    where_clause = "WHERE " + " AND ".join(conditions) if conditions else ""
+    query = f"SELECT * FROM emails {where_clause} ORDER BY received_at DESC LIMIT ?"
+    params.append(limit)
+
+    c.execute(query, params)
+    rows = c.fetchall()
+    conn.close()
+
+    results = []
+    for row in rows:
+        try:
+            ai_analysis = json.loads(row['ai_analysis']) if row['ai_analysis'] else None
+        except Exception:
+            ai_analysis = None
+        try:
+            attachments = json.loads(row['attachments_json']) if row['attachments_json'] else []
+        except Exception:
+            attachments = []
+        results.append({
+            "id": row['id'],
+            "from": row['from_addr'],
+            "subject": row['subject'],
+            "body": row['body'],
+            "receivedAt": row['received_at'],
+            "status": row['status'],
+            "aiAnalysis": ai_analysis,
+            "message_id": row['message_id'],
+            "sentReply": row['sent_reply'],
+            "sentAt": row['sent_at'],
+            "isRead": bool(row['is_read']) if 'is_read' in row.keys() else False,
+            "accountOwner": row['account_owner'],
+            "attachments": attachments,
+            "approvalStatus": row['approval_status'] if 'approval_status' in row.keys() else 'pending'
+        })
+    return results
+
+
+def get_email_statistics(date_from='', date_to='', account_owner=''):
+    """Get aggregated statistics for emails within an optional date range."""
+    conn = sqlite3.connect(DB_NAME, timeout=30)
+    conn.row_factory = sqlite3.Row
+    c = conn.cursor()
+
+    base_conditions = []
+    base_params = []
+
+    if date_from:
+        base_conditions.append("received_at >= ?")
+        base_params.append(date_from)
+    if date_to:
+        base_conditions.append("received_at <= ?")
+        base_params.append(date_to + " 23:59:59")
+    if account_owner and account_owner != 'all':
+        base_conditions.append("account_owner = ?")
+        base_params.append(account_owner)
+
+    where = ("WHERE " + " AND ".join(base_conditions)) if base_conditions else ""
+
+    # 1. Total / by status
+    c.execute(f"SELECT status, COUNT(*) as cnt FROM emails {where} GROUP BY status", base_params)
+    status_rows = c.fetchall()
+    by_status = {r['status']: r['cnt'] for r in status_rows}
+    total = sum(by_status.values())
+
+    # 2. By date (daily count)
+    c.execute(f"""
+        SELECT substr(received_at, 1, 10) as day, COUNT(*) as cnt, status
+        FROM emails {where}
+        GROUP BY day, status
+        ORDER BY day DESC
+    """, base_params)
+    daily_rows = c.fetchall()
+
+    daily_map = {}
+    for r in daily_rows:
+        day = r['day']
+        if day not in daily_map:
+            daily_map[day] = {'date': day, 'total': 0, 'processed': 0, 'unread': 0, 'pending_review': 0}
+        daily_map[day]['total'] += r['cnt']
+        status_key = r['status'] if r['status'] in ('processed', 'unread', 'pending_review') else 'other'
+        daily_map[day][status_key] = daily_map[day].get(status_key, 0) + r['cnt']
+
+    daily_stats = sorted(daily_map.values(), key=lambda x: x['date'])
+
+    # 3. By sender domain (top 15)
+    c.execute(f"""
+        SELECT
+            CASE
+                WHEN from_addr LIKE '%@%' THEN
+                    lower(substr(from_addr, instr(from_addr, '@') + 1))
+                ELSE 'unknown'
+            END as domain,
+            COUNT(*) as cnt
+        FROM emails {where}
+        GROUP BY domain
+        ORDER BY cnt DESC
+        LIMIT 15
+    """, base_params)
+    domain_rows = c.fetchall()
+    by_domain = [{'domain': r['domain'], 'count': r['cnt']} for r in domain_rows]
+
+    # 4. By sender (top 15)
+    c.execute(f"""
+        SELECT from_addr, COUNT(*) as cnt
+        FROM emails {where}
+        GROUP BY from_addr
+        ORDER BY cnt DESC
+        LIMIT 15
+    """, base_params)
+    sender_rows = c.fetchall()
+    by_sender = [{'sender': r['from_addr'], 'count': r['cnt']} for r in sender_rows]
+
+    # 5. By AI category
+    c.execute(f"""
+        SELECT
+            COALESCE(
+                json_extract(ai_analysis, '$.category'),
+                '未分析'
+            ) as category,
+            COUNT(*) as cnt
+        FROM emails {where}
+        GROUP BY category
+        ORDER BY cnt DESC
+    """, base_params)
+    cat_rows = c.fetchall()
+    by_category = [{'category': r['category'], 'count': r['cnt']} for r in cat_rows]
+
+    # 6. By account
+    c.execute(f"""
+        SELECT account_owner, COUNT(*) as cnt
+        FROM emails {where}
+        GROUP BY account_owner
+        ORDER BY cnt DESC
+    """, base_params)
+    acc_rows = c.fetchall()
+    by_account = [{'account': r['account_owner'], 'count': r['cnt']} for r in acc_rows]
+
+    conn.close()
+
+    return {
+        'total': total,
+        'by_status': by_status,
+        'daily_stats': daily_stats,
+        'by_domain': by_domain,
+        'by_sender': by_sender,
+        'by_category': by_category,
+        'by_account': by_account,
+    }

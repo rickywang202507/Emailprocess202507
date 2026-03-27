@@ -29,7 +29,11 @@ import {
   ExternalLink,
   RotateCcw,
   Edit,
-  FolderOpen
+  FolderOpen,
+  BarChart2,
+  TrendingUp,
+  Filter,
+  X
 } from 'lucide-react';
 import KBManager from './KBManager';
 
@@ -132,6 +136,24 @@ export default function App() {
   const [attAnalysis, setAttAnalysis] = useState(null);
   const [editingTemplate, setEditingTemplate] = useState(null);
   const [editingTask, setEditingTask] = useState(null);
+
+  // --- Search State ---
+  const [searchKeyword, setSearchKeyword] = useState('');
+  const [searchFromAddr, setSearchFromAddr] = useState('');
+  const [searchDomain, setSearchDomain] = useState('');
+  const [searchDateFrom, setSearchDateFrom] = useState('');
+  const [searchDateTo, setSearchDateTo] = useState('');
+  const [searchStatus, setSearchStatus] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchDone, setSearchDone] = useState(false);
+
+  // --- Stats State ---
+  const [statsDateFrom, setStatsDateFrom] = useState('');
+  const [statsDateTo, setStatsDateTo] = useState('');
+  const [statsAccount, setStatsAccount] = useState('all');
+  const [statsData, setStatsData] = useState(null);
+  const [isLoadingStats, setIsLoadingStats] = useState(false);
 
   const safeEmails = Array.isArray(emails) ? emails : [];
 
@@ -868,6 +890,56 @@ export default function App() {
     }
   };
 
+  const handleSearch = async () => {
+    setIsSearching(true);
+    setSearchDone(false);
+    try {
+      const params = new URLSearchParams();
+      if (searchKeyword) params.set('keyword', searchKeyword);
+      if (searchFromAddr) params.set('from_addr', searchFromAddr);
+      if (searchDomain) params.set('domain', searchDomain);
+      if (searchDateFrom) params.set('date_from', searchDateFrom);
+      if (searchDateTo) params.set('date_to', searchDateTo);
+      if (searchStatus) params.set('status', searchStatus);
+      if (activeAccount && activeAccount !== 'all') params.set('account_owner', activeAccount);
+      const res = await fetch(`http://localhost:8010/search-emails?${params.toString()}`);
+      const data = await res.json();
+      if (data.status === 'success') {
+        setSearchResults(data.results);
+      } else {
+        setSearchResults([]);
+        console.error('Search error:', data.message);
+      }
+    } catch (e) {
+      console.error('Search failed:', e);
+      setSearchResults([]);
+    } finally {
+      setIsSearching(false);
+      setSearchDone(true);
+    }
+  };
+
+  const handleLoadStats = async () => {
+    setIsLoadingStats(true);
+    try {
+      const params = new URLSearchParams();
+      if (statsDateFrom) params.set('date_from', statsDateFrom);
+      if (statsDateTo) params.set('date_to', statsDateTo);
+      if (statsAccount && statsAccount !== 'all') params.set('account_owner', statsAccount);
+      const res = await fetch(`http://localhost:8010/email-stats?${params.toString()}`);
+      const data = await res.json();
+      if (data.status === 'success') {
+        setStatsData(data.stats);
+      } else {
+        console.error('Stats error:', data.message);
+      }
+    } catch (e) {
+      console.error('Stats load failed:', e);
+    } finally {
+      setIsLoadingStats(false);
+    }
+  };
+
   return (
     <div className="flex h-screen bg-gray-50 text-gray-800 font-sans overflow-hidden">
       {/* Sidebar */}
@@ -886,6 +958,8 @@ export default function App() {
             <NavItem icon={<Zap size={20} />} label="批量审阅 (Dry Run)" count={pendingDrafts.length} active={activeTab === 'batch_review'} onClick={() => setActiveTab('batch_review')} alert={pendingDrafts.length > 0} />
             <NavItem icon={<List size={20} />} label="任务中心" count={tasks.filter(t => t.status === 'pending').length} active={activeTab === 'tasks'} onClick={() => setActiveTab('tasks')} />
             <NavItem icon={<Mail size={20} />} label="所有邮件" active={activeTab === 'dashboard'} onClick={() => setActiveTab('dashboard')} />
+            <NavItem icon={<Search size={20} />} label="邮件检索" active={activeTab === 'search'} onClick={() => setActiveTab('search')} />
+            <NavItem icon={<BarChart2 size={20} />} label="统计分析" active={activeTab === 'stats'} onClick={() => { setActiveTab('stats'); handleLoadStats(); }} />
             <NavItem icon={<FileText size={20} />} label="模版" active={activeTab === 'templates'} onClick={() => setActiveTab('templates')} />
             <NavItem icon={<CheckCircle size={20} />} label="日志" active={activeTab === 'logs'} onClick={() => setActiveTab('logs')} />
           </div>
@@ -1993,6 +2067,433 @@ export default function App() {
               </div>
             </div>
           )}
+
+          {/* =========== SEARCH TAB =========== */}
+          {activeTab === 'search' && (
+            <div className="max-w-6xl mx-auto">
+              <div className="bg-white rounded-xl border shadow-sm mb-6">
+                <div className="p-5 border-b bg-gradient-to-r from-blue-50 to-indigo-50">
+                  <h3 className="font-black text-gray-800 flex items-center gap-2 text-lg">
+                    <Search size={20} className="text-blue-600" /> 邮件高级检索
+                  </h3>
+                  <p className="text-xs text-gray-500 mt-1">支持按关键词、发件人、域名、日期范围和处理状态进行多条件组合查询</p>
+                </div>
+                <div className="p-5">
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-4">
+                    <div>
+                      <label className="block text-xs font-bold text-gray-600 mb-1">🔍 关键词 (主题/正文/发件人)</label>
+                      <input
+                        id="search-keyword"
+                        type="text"
+                        className="w-full border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        placeholder="输入关键词..."
+                        value={searchKeyword}
+                        onChange={e => setSearchKeyword(e.target.value)}
+                        onKeyDown={e => e.key === 'Enter' && handleSearch()}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-600 mb-1">📧 发件人地址</label>
+                      <input
+                        id="search-from"
+                        type="text"
+                        className="w-full border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        placeholder="e.g. john@example.com"
+                        value={searchFromAddr}
+                        onChange={e => setSearchFromAddr(e.target.value)}
+                        onKeyDown={e => e.key === 'Enter' && handleSearch()}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-600 mb-1">🌐 发件人域名</label>
+                      <input
+                        id="search-domain"
+                        type="text"
+                        className="w-full border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        placeholder="e.g. gmail.com"
+                        value={searchDomain}
+                        onChange={e => setSearchDomain(e.target.value)}
+                        onKeyDown={e => e.key === 'Enter' && handleSearch()}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-600 mb-1">📅 开始日期</label>
+                      <input
+                        id="search-date-from"
+                        type="date"
+                        className="w-full border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        value={searchDateFrom}
+                        onChange={e => setSearchDateFrom(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-600 mb-1">📅 结束日期</label>
+                      <input
+                        id="search-date-to"
+                        type="date"
+                        className="w-full border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        value={searchDateTo}
+                        onChange={e => setSearchDateTo(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-600 mb-1">📊 处理状态</label>
+                      <select
+                        id="search-status"
+                        className="w-full border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        value={searchStatus}
+                        onChange={e => setSearchStatus(e.target.value)}
+                      >
+                        <option value="">全部</option>
+                        <option value="unread">未读 (Unread)</option>
+                        <option value="pending_review">待审核</option>
+                        <option value="processed">已处理</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="flex gap-3">
+                    <button
+                      id="btn-search-execute"
+                      onClick={handleSearch}
+                      disabled={isSearching}
+                      className="px-6 py-2.5 bg-blue-600 text-white rounded-lg font-bold text-sm hover:bg-blue-700 transition-colors flex items-center gap-2 shadow-md disabled:opacity-60"
+                    >
+                      {isSearching ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}
+                      {isSearching ? '检索中...' : '开始检索'}
+                    </button>
+                    <button
+                      id="btn-search-clear"
+                      onClick={() => {
+                        setSearchKeyword(''); setSearchFromAddr(''); setSearchDomain('');
+                        setSearchDateFrom(''); setSearchDateTo(''); setSearchStatus('');
+                        setSearchResults([]); setSearchDone(false);
+                      }}
+                      className="px-6 py-2.5 bg-gray-100 text-gray-600 rounded-lg font-bold text-sm hover:bg-gray-200 transition-colors flex items-center gap-2"
+                    >
+                      <X size={14} /> 清除条件
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Search Results */}
+              {searchDone && (
+                <div className="bg-white rounded-xl border shadow-sm">
+                  <div className="p-4 border-b bg-gray-50 flex items-center justify-between">
+                    <span className="font-bold text-gray-800">
+                      检索结果
+                      <span className={`ml-2 px-2 py-0.5 rounded-full text-xs ${
+                        searchResults.length > 0 ? 'bg-blue-100 text-blue-700' : 'bg-gray-200 text-gray-500'
+                      }`}>{searchResults.length} 封</span>
+                    </span>
+                    {searchResults.length > 0 && (
+                      <span className="text-xs text-gray-400">点击邮件可查看详情</span>
+                    )}
+                  </div>
+                  {searchResults.length === 0 ? (
+                    <div className="p-16 text-center text-gray-400">
+                      <Search size={40} className="mx-auto mb-4 text-gray-200" />
+                      <div className="font-bold text-gray-500">未找到符合条件的邮件</div>
+                      <div className="text-sm mt-1">请尝试调整检索条件</div>
+                    </div>
+                  ) : (
+                    <div className="divide-y max-h-[60vh] overflow-auto">
+                      {searchResults.map(e => (
+                        <div
+                          key={e.id}
+                          className="p-4 hover:bg-blue-50 cursor-pointer transition-all"
+                          onClick={() => {
+                            if (e.status === 'processed') {
+                              setViewingProcessed(e);
+                            } else {
+                              handleSelectEmail(e);
+                              setActiveTab('review');
+                            }
+                          }}
+                        >
+                          <div className="flex items-start justify-between gap-4">
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-2 mb-1">
+                                {!e.isRead && <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse flex-shrink-0" />}
+                                <div className="font-bold text-sm truncate">{e.subject}</div>
+                                {e.aiAnalysis?.isUrgent && (
+                                  <span className="px-1.5 py-0.5 bg-red-100 text-red-700 text-[8px] font-bold rounded">URGENT</span>
+                                )}
+                                {e.sentReply && (
+                                  <span className="px-1.5 py-0.5 bg-green-100 text-green-700 text-[8px] font-bold rounded">已回复</span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-3 text-xs text-gray-500">
+                                <span className="font-medium">{e.from}</span>
+                                {e.aiAnalysis?.category && (
+                                  <span className={`px-1.5 py-0.5 rounded text-[8px] font-bold border uppercase ${getCategoryStyles(e.aiAnalysis.category)}`}>
+                                    {e.aiAnalysis.category}
+                                  </span>
+                                )}
+                                {e.accountOwner && (
+                                  <span className="text-[9px] text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded">@{e.accountOwner.split('@')[0]}</span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="text-right flex-shrink-0">
+                              <div className="text-xs text-gray-400 font-mono">{e.receivedAt}</div>
+                              <div className={`mt-1 text-[9px] font-bold px-2 py-0.5 rounded-full ${
+                                e.status === 'processed' ? 'bg-green-100 text-green-700' :
+                                e.status === 'pending_review' ? 'bg-orange-100 text-orange-700' :
+                                'bg-blue-100 text-blue-700'
+                              }`}>{e.status === 'processed' ? '已处理' : e.status === 'pending_review' ? '待审核' : '未读'}</div>
+                            </div>
+                          </div>
+                          {e.body && (
+                            <div className="mt-2 text-xs text-gray-400 line-clamp-2 pl-4 border-l-2 border-gray-100">
+                              {e.body.substring(0, 200)}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {!searchDone && (
+                <div className="p-16 text-center text-gray-300">
+                  <Search size={60} className="mx-auto mb-4" />
+                  <div className="text-lg font-bold text-gray-400">输入检索条件后点击「开始检索」</div>
+                  <div className="text-sm text-gray-300 mt-1">支持跨账户、跨日期的全库历史邮件查询</div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* =========== STATS TAB =========== */}
+          {activeTab === 'stats' && (
+            <div className="max-w-6xl mx-auto space-y-6">
+              <div className="bg-white rounded-xl border shadow-sm p-5">
+                <h3 className="font-black text-gray-800 flex items-center gap-2 text-lg mb-4">
+                  <BarChart2 size={20} className="text-indigo-600" /> 邮件统计分析
+                </h3>
+                <div className="flex flex-wrap gap-4 items-end">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1">开始日期</label>
+                    <input
+                      id="stats-date-from"
+                      type="date"
+                      className="border border-gray-200 rounded-lg p-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                      value={statsDateFrom}
+                      onChange={e => setStatsDateFrom(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1">结束日期</label>
+                    <input
+                      id="stats-date-to"
+                      type="date"
+                      className="border border-gray-200 rounded-lg p-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                      value={statsDateTo}
+                      onChange={e => setStatsDateTo(e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-600 mb-1">账户筛选</label>
+                    <select
+                      id="stats-account"
+                      className="border border-gray-200 rounded-lg p-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                      value={statsAccount}
+                      onChange={e => setStatsAccount(e.target.value)}
+                    >
+                      {accountsList.map(a => (
+                        <option key={a} value={a}>{a === 'all' ? '所有账户' : a}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    id="btn-stats-load"
+                    onClick={handleLoadStats}
+                    disabled={isLoadingStats}
+                    className="px-6 py-2 bg-indigo-600 text-white rounded-lg font-bold text-sm hover:bg-indigo-700 transition-colors flex items-center gap-2 shadow-md disabled:opacity-60"
+                  >
+                    {isLoadingStats ? <Loader2 size={14} className="animate-spin" /> : <TrendingUp size={14} />}
+                    {isLoadingStats ? '计算中...' : '查询统计'}
+                  </button>
+                </div>
+              </div>
+
+              {isLoadingStats && (
+                <div className="p-16 text-center text-gray-400">
+                  <Loader2 size={40} className="animate-spin mx-auto mb-4 text-indigo-500" />
+                  <div>正在统计数据...</div>
+                </div>
+              )}
+
+              {statsData && !isLoadingStats && (
+                <>
+                  <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+                    {[
+                      { label: '总邮件数', value: statsData.total, color: 'bg-blue-600', icon: '📬' },
+                      { label: '已处理', value: statsData.by_status?.processed || 0, color: 'bg-green-600', icon: '✅' },
+                      { label: '未读', value: statsData.by_status?.unread || 0, color: 'bg-blue-400', icon: '📩' },
+                      { label: '待审核', value: statsData.by_status?.pending_review || 0, color: 'bg-orange-500', icon: '⏳' },
+                      { label: '处理率', value: statsData.total > 0 ? `${Math.round((statsData.by_status?.processed || 0) / statsData.total * 100)}%` : '0%', color: 'bg-purple-600', icon: '📊' },
+                    ].map(card => (
+                      <div key={card.label} className={`${card.color} rounded-xl p-4 text-white shadow-lg`}>
+                        <div className="text-2xl mb-1">{card.icon}</div>
+                        <div className="text-2xl font-black">{card.value}</div>
+                        <div className="text-xs opacity-80 font-medium mt-1">{card.label}</div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {statsData.daily_stats?.length > 0 && (
+                    <div className="bg-white rounded-xl border shadow-sm p-5">
+                      <h4 className="font-bold text-gray-700 mb-5 flex items-center gap-2">
+                        <TrendingUp size={16} className="text-indigo-500" /> 每日邮件趋势 (最近30天)
+                      </h4>
+                      <div className="overflow-x-auto">
+                        <div className="flex items-end gap-1.5 min-w-0" style={{ minHeight: '160px' }}>
+                          {(() => {
+                            const maxVal = Math.max(...statsData.daily_stats.map(d => d.total), 1);
+                            const lastN = [...statsData.daily_stats].slice(-30);
+                            return lastN.map((d) => (
+                              <div key={d.date} className="flex flex-col items-center flex-1 min-w-0 group" title={`${d.date}: 共${d.total}封`}>
+                                <div className="text-[8px] text-gray-500 mb-1 font-bold">{d.total > 0 ? d.total : ''}</div>
+                                <div className="w-full flex flex-col justify-end" style={{ height: '120px' }}>
+                                  <div
+                                    className="w-full rounded-t-sm bg-gradient-to-t from-indigo-600 to-indigo-400 hover:from-indigo-700 hover:to-indigo-500 relative"
+                                    style={{ height: `${Math.max((d.total / maxVal) * 100, d.total > 0 ? 4 : 0)}%` }}
+                                  >
+                                    <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 bg-slate-800 text-white text-[8px] px-1.5 py-1 rounded opacity-0 group-hover:opacity-100 whitespace-nowrap z-10 pointer-events-none">
+                                      {d.date}<br />处理:{d.processed || 0} 未读:{d.unread || 0}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="text-[7px] text-gray-400 mt-1 w-full text-center truncate">
+                                  {d.date.slice(5)}
+                                </div>
+                              </div>
+                            ));
+                          })()}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid md:grid-cols-2 gap-6">
+                    <div className="bg-white rounded-xl border shadow-sm p-5">
+                      <h4 className="font-bold text-gray-700 mb-4 flex items-center gap-2">🌐 发件人域名 TOP 15</h4>
+                      <div className="space-y-2">
+                        {statsData.by_domain?.map((d, idx) => {
+                          const maxCnt = statsData.by_domain[0]?.count || 1;
+                          const pct = Math.round((d.count / maxCnt) * 100);
+                          return (
+                            <div key={d.domain} className="flex items-center gap-3">
+                              <div className="w-4 text-[10px] text-gray-400 font-bold text-right">{idx + 1}</div>
+                              <div className="flex-1">
+                                <div className="flex justify-between text-xs mb-0.5">
+                                  <span
+                                    className="font-medium text-gray-700 truncate cursor-pointer hover:text-blue-600 hover:underline"
+                                    title={`点击按此域名检索`}
+                                    onClick={() => { setSearchDomain(d.domain); setActiveTab('search'); setTimeout(handleSearch, 100); }}
+                                  >{d.domain}</span>
+                                  <span className="font-bold text-indigo-600 ml-2 flex-shrink-0">{d.count}</span>
+                                </div>
+                                <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                                  <div className="h-full bg-gradient-to-r from-indigo-500 to-blue-400 rounded-full" style={{ width: `${pct}%` }} />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="bg-white rounded-xl border shadow-sm p-5">
+                      <h4 className="font-bold text-gray-700 mb-4 flex items-center gap-2">📧 发件人 TOP 15</h4>
+                      <div className="space-y-2">
+                        {statsData.by_sender?.map((s, idx) => {
+                          const maxCnt = statsData.by_sender[0]?.count || 1;
+                          const pct = Math.round((s.count / maxCnt) * 100);
+                          return (
+                            <div key={s.sender} className="flex items-center gap-3">
+                              <div className="w-4 text-[10px] text-gray-400 font-bold text-right">{idx + 1}</div>
+                              <div className="flex-1">
+                                <div className="flex justify-between text-xs mb-0.5">
+                                  <span
+                                    className="font-medium text-gray-700 truncate cursor-pointer hover:text-blue-600 hover:underline"
+                                    title={`click to search by this sender`}
+                                    onClick={() => { setSearchFromAddr(s.sender); setActiveTab('search'); setTimeout(handleSearch, 100); }}
+                                  >{s.sender}</span>
+                                  <span className="font-bold text-green-600 ml-2 flex-shrink-0">{s.count}</span>
+                                </div>
+                                <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                                  <div className="h-full bg-gradient-to-r from-green-500 to-emerald-400 rounded-full" style={{ width: `${pct}%` }} />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="bg-white rounded-xl border shadow-sm p-5">
+                      <h4 className="font-bold text-gray-700 mb-4">🏷️ AI 分类分布</h4>
+                      <div className="space-y-2">
+                        {statsData.by_category?.map((c) => {
+                          const maxCnt = statsData.by_category[0]?.count || 1;
+                          const pct = Math.round((c.count / maxCnt) * 100);
+                          return (
+                            <div key={c.category} className="flex items-center gap-3">
+                              <div className="flex-1">
+                                <div className="flex justify-between text-xs mb-0.5">
+                                  <span className={`px-1.5 py-0.5 rounded text-[8px] font-bold border uppercase ${getCategoryStyles(c.category)}`}>{c.category}</span>
+                                  <span className="font-bold text-gray-600 ml-2">{c.count} ({Math.round(c.count / (statsData.total || 1) * 100)}%)</span>
+                                </div>
+                                <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                                  <div className="h-full bg-gradient-to-r from-purple-500 to-pink-400 rounded-full" style={{ width: `${pct}%` }} />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="bg-white rounded-xl border shadow-sm p-5">
+                      <h4 className="font-bold text-gray-700 mb-4">👤 各账户邮件量</h4>
+                      <div className="space-y-2">
+                        {statsData.by_account?.map((a) => {
+                          const maxCnt = statsData.by_account[0]?.count || 1;
+                          const pct = Math.round((a.count / maxCnt) * 100);
+                          return (
+                            <div key={a.account} className="flex items-center gap-3">
+                              <div className="flex-1">
+                                <div className="flex justify-between text-xs mb-0.5">
+                                  <span className="font-medium text-gray-700 truncate">{a.account || '未知'}</span>
+                                  <span className="font-bold text-blue-600 ml-2">{a.count}</span>
+                                </div>
+                                <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                                  <div className="h-full bg-gradient-to-r from-blue-500 to-cyan-400 rounded-full" style={{ width: `${pct}%` }} />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {!statsData && !isLoadingStats && (
+                <div className="p-16 text-center text-gray-300">
+                  <BarChart2 size={60} className="mx-auto mb-4" />
+                  <div className="text-lg font-bold text-gray-400">选择日期范围后点击「查询统计」</div>
+                  <div className="text-sm text-gray-300 mt-1">支持按时段、账户、Domain 进行多维度统计分析</div>
+                </div>
+              )}
+            </div>
+          )}
+
         </main>
       </div>
 

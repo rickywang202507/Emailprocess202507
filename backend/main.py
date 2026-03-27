@@ -597,6 +597,50 @@ def poll_emails(fetch_mode: str = "all"):
 def get_emails():
     return database.get_all_emails()
 
+@app.get("/search-emails")
+def search_emails(
+    keyword: Optional[str] = "",
+    from_addr: Optional[str] = "",
+    domain: Optional[str] = "",
+    date_from: Optional[str] = "",
+    date_to: Optional[str] = "",
+    status: Optional[str] = "",
+    account_owner: Optional[str] = "",
+    limit: Optional[int] = 200
+):
+    """Search emails by keyword, sender, domain, date range, and status."""
+    try:
+        results = database.search_emails(
+            keyword=keyword or '',
+            from_addr=from_addr or '',
+            domain=domain or '',
+            date_from=date_from or '',
+            date_to=date_to or '',
+            status=status or '',
+            account_owner=account_owner or '',
+            limit=limit
+        )
+        return {"status": "success", "results": results, "count": len(results)}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+@app.get("/email-stats")
+def get_email_stats(
+    date_from: Optional[str] = "",
+    date_to: Optional[str] = "",
+    account_owner: Optional[str] = ""
+):
+    """Get email statistics aggregated by status, date, domain, sender, and category."""
+    try:
+        stats = database.get_email_statistics(
+            date_from=date_from or '',
+            date_to=date_to or '',
+            account_owner=account_owner or ''
+        )
+        return {"status": "success", "stats": stats}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
 @app.post("/reset-emails")
 def reset_emails():
     """Wipe all emails, logs, and tasks."""
