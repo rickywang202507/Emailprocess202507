@@ -171,7 +171,9 @@ def init_db():
             status TEXT,
             due_date TEXT,
             email_id TEXT,
-            created_at TEXT
+            created_at TEXT,
+            task_type TEXT,
+            flight_date TEXT
         )
     ''')
 
@@ -248,6 +250,14 @@ def init_db():
     if "expiry_date" not in kb_cols:
         c.execute("ALTER TABLE kb_files ADD COLUMN expiry_date TEXT")
         print("Migration: Added expiry_date column to kb_files table.")
+
+    # Migration: Update tasks table
+    c.execute("PRAGMA table_info(tasks)")
+    task_cols = [col[1] for col in c.fetchall()]
+    if "task_type" not in task_cols:
+        c.execute("ALTER TABLE tasks ADD COLUMN task_type TEXT")
+    if "flight_date" not in task_cols:
+        c.execute("ALTER TABLE tasks ADD COLUMN flight_date TEXT")
 
     conn.commit()
     conn.close()
@@ -521,7 +531,9 @@ def get_tasks():
         "status": r["status"],
         "due_date": r["due_date"],
         "email_id": r["email_id"],
-        "created_at": r["created_at"]
+        "created_at": r["created_at"],
+        "task_type": r["task_type"],
+        "flight_date": r["flight_date"]
     } for r in rows]
 
 def save_task(task_dict):
@@ -529,16 +541,18 @@ def save_task(task_dict):
     c = conn.cursor()
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     c.execute('''
-        INSERT INTO tasks (title, description, priority, status, due_date, email_id, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO tasks (title, description, priority, status, due_date, email_id, created_at, task_type, flight_date)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ''', (
         task_dict['title'],
-        task_dict['description'],
+        task_dict.get('description'),
         task_dict.get('priority', 'Normal'),
         task_dict.get('status', 'pending'),
         task_dict.get('due_date'),
         task_dict.get('email_id'),
-        now
+        now,
+        task_dict.get('task_type'),
+        task_dict.get('flight_date')
     ))
     conn.commit()
     conn.close()
@@ -557,7 +571,7 @@ def update_task(task_id, task_dict):
     fields = []
     params = []
     # Allowed fields to update
-    allowed = ['title', 'description', 'priority', 'status', 'due_date']
+    allowed = ['title', 'description', 'priority', 'status', 'due_date', 'task_type', 'flight_date']
     for k, v in task_dict.items():
         if k in allowed:
             fields.append(f"{k} = ?")
@@ -623,15 +637,22 @@ def get_pending_drafts():
     conn.close()
     return results
 
-def approve_draft(email_id, account_owner):
+def approve_draft(email_id, account_owner, edited_reply=None):
     """Approve a draft email for sending."""
     conn = sqlite3.connect(DB_NAME, timeout=30)
     c = conn.cursor()
-    c.execute("""
-        UPDATE emails 
-        SET approval_status = 'approved' 
-        WHERE id = ? AND account_owner = ?
-    """, (email_id, account_owner))
+    if edited_reply is not None:
+        c.execute("""
+            UPDATE emails 
+            SET approval_status = 'approved', sent_reply = ?
+            WHERE id = ? AND account_owner = ?
+        """, (edited_reply, email_id, account_owner))
+    else:
+        c.execute("""
+            UPDATE emails 
+            SET approval_status = 'approved' 
+            WHERE id = ? AND account_owner = ?
+        """, (email_id, account_owner))
     conn.commit()
     conn.close()
     return True

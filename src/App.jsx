@@ -148,6 +148,11 @@ export default function App() {
   const [isSearching, setIsSearching] = useState(false);
   const [searchDone, setSearchDone] = useState(false);
 
+  // --- Task Search & Sort State ---
+  const [taskSearchQuery, setTaskSearchQuery] = useState('');
+  const [taskSortBy, setTaskSortBy] = useState('created_at_desc'); // created_at_desc, flight_date_asc, priority_high
+  const [taskTab, setTaskTab] = useState('pending'); // pending, completed
+
   // --- Stats State ---
   const [statsDateFrom, setStatsDateFrom] = useState('');
   const [statsDateTo, setStatsDateTo] = useState('');
@@ -296,7 +301,16 @@ export default function App() {
 
   const handleApproveDraft = async (draft) => {
     try {
-      const res = await fetch(`http://localhost:8010/approve-draft?emailId=${draft.id}&accountOwner=${draft.accountOwner}`, { method: 'POST' });
+      const payload = {
+        emailId: draft.id,
+        accountOwner: draft.accountOwner,
+        editedReply: draft.editedReply !== undefined ? draft.editedReply : (draft.sentReply || draft.aiAnalysis?.draftReply || "")
+      };
+      const res = await fetch(`http://localhost:8010/approve-draft`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
       const data = await res.json();
 
       if (data.status === 'success') {
@@ -1342,11 +1356,15 @@ export default function App() {
                         <button onClick={() => {
                           const title = prompt("任务标题:", `处理: ${selectedEmail.subject}`);
                           if (!title) return;
+                          const tType = prompt("任务类型 (例如: 改票, 退票, 咨询):", "常规");
+                          const fDate = prompt("航班日期 (格式: YYYY-MM-DD, 留空则为待定):", "待定") || "待定";
                           handleCreateTask({
                             title,
                             description: `来自邮件: ${selectedEmail.subject}\n发件人: ${selectedEmail.from}`,
                             priority: selectedEmail.aiAnalysis?.isUrgent ? 'High' : 'Normal',
-                            email_id: selectedEmail.id
+                            email_id: selectedEmail.id,
+                            task_type: tType,
+                            flight_date: fDate
                           });
                           alert("任务已成功提取至任务中心");
                         }} className="text-xs text-blue-600 border border-blue-200 px-2 py-1 rounded hover:bg-blue-50 flex items-center gap-1">
@@ -1598,9 +1616,19 @@ export default function App() {
                             </div>
                           </td>
                           <td className="px-6 py-4">
-                            <div className="text-xs text-gray-600 italic line-clamp-2 max-w-md bg-white p-2 rounded border border-gray-100 italic">
-                              “{d.sentReply || d.aiAnalysis?.draftReply}”
-                            </div>
+                            <textarea
+                              className="w-full text-xs text-gray-700 bg-white p-2 rounded border border-gray-200 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none resize-y min-h-[60px]"
+                              value={d.editedReply !== undefined ? d.editedReply : (d.sentReply || d.aiAnalysis?.draftReply || "")}
+                              onChange={(e) => {
+                                setPendingDrafts(pendingDrafts.map(item => 
+                                  item.id === d.id && item.accountOwner === d.accountOwner 
+                                    ? { ...item, editedReply: e.target.value } 
+                                    : item
+                                ));
+                              }}
+                              disabled={d.approvalStatus === 'approved'}
+                              placeholder="在此可以直接编辑自动生成的回复..."
+                            />
                             {(d.aiAnalysis?.sourcesUsed?.length > 0 || d.aiAnalysis?.ragSources?.length > 0) && (
                               <div className="mt-1 flex flex-wrap gap-1">
                                 {(d.aiAnalysis.sourcesUsed || d.aiAnalysis.ragSources || []).map((s, idx) => (
@@ -1698,54 +1726,146 @@ export default function App() {
 
           {activeTab === 'tasks' && (
             <div className="bg-white rounded-xl border flex-1 flex flex-col overflow-hidden">
-              <div className="p-4 border-b font-bold flex justify-between items-center bg-gray-50">
-                <span>任务中心 ({tasks.filter(t => t.status === 'pending').length})</span>
-                <button onClick={() => {
-                  const title = prompt("输入新任务:");
-                  if (title) handleCreateTask({ title });
-                }} className="text-xs bg-blue-600 text-white px-3 py-1 rounded hover:bg-blue-700">+ 新任务</button>
+              <div className="p-4 border-b font-bold flex flex-col gap-4 bg-gray-50">
+                <div className="flex justify-between items-center">
+                  <div className="flex items-center gap-6">
+                    <div className="flex bg-gray-200/50 p-1 rounded-lg">
+                      <button
+                        onClick={() => setTaskTab('pending')}
+                        className={`px-4 py-1.5 rounded-md text-xs font-bold transition-all ${taskTab === 'pending' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                      >
+                        待处理 ({tasks.filter(t => t.status === 'pending').length})
+                      </button>
+                      <button
+                        onClick={() => setTaskTab('completed')}
+                        className={`px-4 py-1.5 rounded-md text-xs font-bold transition-all ${taskTab === 'completed' ? 'bg-white text-green-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                      >
+                        已完成 ({tasks.filter(t => t.status === 'completed').length})
+                      </button>
+                    </div>
+                  </div>
+                  <button onClick={() => {
+                    const title = prompt("输入新任务:");
+                    if (title) {
+                      const tType = prompt("任务类型:", "常规");
+                      const fDate = prompt("航班日期 (或 待定):", "待定") || "待定";
+                      handleCreateTask({ title, task_type: tType, flight_date: fDate });
+                    }
+                  }} className="text-xs bg-blue-600 text-white px-3 py-1 rounded hover:bg-blue-700 font-bold focus:ring-2 focus:ring-blue-300 transition-all">+ 新任务</button>
+                </div>
+                <div className="flex gap-4">
+                  <div className="relative flex-1">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={14} />
+                    <input
+                      type="text"
+                      placeholder="搜索任务标题、类型或描述..."
+                      className="w-full pl-9 pr-4 py-2 bg-white border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                      value={taskSearchQuery}
+                      onChange={e => setTaskSearchQuery(e.target.value)}
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Filter size={14} className="text-gray-400" />
+                    <select
+                      className="text-xs border border-gray-200 bg-white px-2 py-2 rounded-lg outline-none focus:ring-2 focus:ring-blue-500 font-bold"
+                      value={taskSortBy}
+                      onChange={e => setTaskSortBy(e.target.value)}
+                    >
+                      <option value="created_at_desc">最近创建</option>
+                      <option value="flight_date_asc">按航班日期 (升序)</option>
+                      <option value="flight_date_desc">按航班日期 (降序)</option>
+                      <option value="priority_high">按优先级 (紧急优先)</option>
+                      <option value="type">按类型</option>
+                    </select>
+                  </div>
+                </div>
               </div>
               <div className="flex-1 overflow-auto">
                 {tasks.length === 0 ? (
                   <div className="p-12 text-center text-gray-400">暂无任务</div>
-                ) : (
-                  <div className="divide-y">
-                    {tasks.map(t => (
-                      <div key={t.id} className={`p-4 flex items-center gap-4 hover:bg-gray-50 transition-colors ${t.status === 'completed' ? 'opacity-50' : ''}`}>
-                        <input
-                          type="checkbox"
-                          className="w-5 h-5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                          checked={t.status === 'completed'}
-                          onChange={() => handleToggleTask(t.id, t.status)}
-                        />
-                        <div className="flex-1">
-                          <div className={`font-bold ${t.status === 'completed' ? 'line-through text-gray-400' : ''}`}>{t.title}</div>
-                          {t.description && <div className="text-xs text-gray-500 mt-1">{t.description}</div>}
-                          <div className="flex items-center gap-3 mt-2">
-                            {t.priority === 'High' && <span className="px-1.5 py-0.5 bg-red-50 text-red-600 text-[10px] font-bold rounded border border-red-100 uppercase">紧急</span>}
-                            {t.email_id && (
-                              <button
-                                onClick={() => navigateToEmail(t.email_id)}
-                                className="text-[10px] text-blue-600 hover:underline flex items-center gap-1"
-                              >
-                                <Mail size={10} /> 查看关联邮件
-                              </button>
-                            )}
-                            <span className="text-[10px] text-gray-300">创建于: {t.created_at}</span>
+                ) : (() => {
+                  let filteredTasks = tasks.filter(t => {
+                    // New: Filter by completion status via Tabs
+                    if (t.status !== taskTab) return false;
+
+                    const query = taskSearchQuery.toLowerCase();
+                    return t.title.toLowerCase().includes(query) ||
+                      (t.description || "").toLowerCase().includes(query) ||
+                      (t.task_type || "").toLowerCase().includes(query);
+                  });
+
+                  // Sorting Logic
+                  filteredTasks.sort((a, b) => {
+                    if (taskSortBy === 'created_at_desc') {
+                      return (b.created_at || "").localeCompare(a.created_at || "");
+                    }
+                    if (taskSortBy === 'priority_high') {
+                      const score = { 'High': 2, 'Normal': 1 };
+                      return (score[b.priority] || 1) - (score[a.priority] || 1);
+                    }
+                    if (taskSortBy === 'flight_date_asc' || taskSortBy === 'flight_date_desc') {
+                      // Robust check for various "Pending" states (null, undefined, or explicit string)
+                      const da = (!a.flight_date || a.flight_date === '待定') ? '9999-12-31' : a.flight_date;
+                      const db = (!b.flight_date || b.flight_date === '待定') ? '9999-12-31' : b.flight_date;
+                      return taskSortBy === 'flight_date_asc' ? String(da).localeCompare(String(db)) : String(db).localeCompare(String(da));
+                    }
+                    if (taskSortBy === 'type') return (a.task_type || "").localeCompare(b.task_type || "");
+                    return 0;
+                  });
+
+                  if (filteredTasks.length === 0) return <div className="p-12 text-center text-gray-400">未发现匹配任务</div>;
+
+                  return (
+                    <div className="divide-y">
+                      {filteredTasks.map(t => (
+                        <div key={t.id} className={`p-4 flex items-center gap-4 hover:bg-gray-50 transition-colors ${t.status === 'completed' ? 'opacity-50' : ''}`}>
+                          <input
+                            type="checkbox"
+                            className="w-5 h-5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                            checked={t.status === 'completed'}
+                            onChange={() => handleToggleTask(t.id, t.status)}
+                          />
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 mb-1">
+                              <div className={`font-bold truncate ${t.status === 'completed' ? 'line-through text-gray-400' : ''}`}>{t.title}</div>
+                              {t.task_type && (
+                                <span className="px-1.5 py-0.5 bg-blue-50 text-blue-600 text-[10px] font-black rounded border border-blue-100 uppercase">
+                                  {t.task_type}
+                                </span>
+                              )}
+                            </div>
+                            {t.description && <div className="text-xs text-gray-500 line-clamp-1">{t.description}</div>}
+                            <div className="flex items-center gap-3 mt-2">
+                              {t.priority === 'High' && <span className="px-1.5 py-0.5 bg-red-50 text-red-600 text-[10px] font-bold rounded border border-red-100 uppercase">紧急</span>}
+                              {t.flight_date && (
+                                <span className={`flex items-center gap-1 text-[10px] font-bold ${t.flight_date === '待定' ? 'text-gray-400' : 'text-indigo-600'}`}>
+                                  <Clock size={10} /> 航班日期: {t.flight_date}
+                                </span>
+                              )}
+                              {t.email_id && (
+                                <button
+                                  onClick={() => navigateToEmail(t.email_id)}
+                                  className="text-[10px] text-blue-600 hover:underline flex items-center gap-1 font-bold"
+                                >
+                                  <Mail size={10} /> 查看关联邮件
+                                </button>
+                              )}
+                              <span className="text-[10px] text-gray-300">创建于: {t.created_at}</span>
+                            </div>
+                          </div>
+                          <div className="flex gap-2">
+                            <button onClick={() => setEditingTask(t)} className="p-2 text-gray-300 hover:text-blue-500 transition-colors" title="编辑任务">
+                              <Edit size={16} />
+                            </button>
+                            <button onClick={() => handleDeleteTask(t.id)} className="p-2 text-gray-300 hover:text-red-500 transition-colors" title="删除任务">
+                              <Trash2 size={16} />
+                            </button>
                           </div>
                         </div>
-                        <div className="flex gap-2">
-                          <button onClick={() => setEditingTask(t)} className="p-2 text-gray-300 hover:text-blue-500 transition-colors" title="编辑任务">
-                            <Edit size={16} />
-                          </button>
-                          <button onClick={() => handleDeleteTask(t.id)} className="p-2 text-gray-300 hover:text-red-500 transition-colors" title="删除任务">
-                            <Trash2 size={16} />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}
@@ -1927,6 +2047,28 @@ export default function App() {
                       <option value="Normal">普通 (Normal)</option>
                       <option value="High">紧急 (High)</option>
                     </select>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-gray-400 uppercase mb-2">任务类型</label>
+                      <input
+                        type="text"
+                        placeholder="例如: 改票, 退票"
+                        className="w-full border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                        value={editingTask.task_type || ""}
+                        onChange={e => setEditingTask({ ...editingTask, task_type: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-gray-400 uppercase mb-2">航班日期</label>
+                      <input
+                        type="text"
+                        placeholder="YYYY-MM-DD 或 待定"
+                        className="w-full border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                        value={editingTask.flight_date || "待定"}
+                        onChange={e => setEditingTask({ ...editingTask, flight_date: e.target.value })}
+                      />
+                    </div>
                   </div>
                 </div>
                 <div className="p-6 border-t bg-gray-50 flex justify-end gap-3 rounded-b-2xl">

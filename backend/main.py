@@ -144,6 +144,8 @@ class TaskSchema(BaseModel):
     status: Optional[str] = "pending"
     due_date: Optional[str] = None
     email_id: Optional[str] = None
+    task_type: Optional[str] = None
+    flight_date: Optional[str] = "待定"
 
 class TaskStatusUpdate(BaseModel):
     status: str
@@ -154,6 +156,8 @@ class TaskUpdateSchema(BaseModel):
     priority: Optional[str] = None
     status: Optional[str] = None
     due_date: Optional[str] = None
+    task_type: Optional[str] = None
+    flight_date: Optional[str] = None
 
 # --- Templates Routes ---
 @app.get("/templates")
@@ -235,12 +239,17 @@ def get_pending_drafts_route():
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
+class ApproveDraftRequest(BaseModel):
+    emailId: str
+    accountOwner: str
+    editedReply: Optional[str] = None
+
 @app.post("/approve-draft")
-def approve_draft_route(emailId: str, accountOwner: str):
+def approve_draft_route(request: ApproveDraftRequest):
     """Approve a single draft for sending."""
     try:
-        database.approve_draft(emailId, accountOwner)
-        database.log_event("DRAFT_APPROVED", emailId, f"Draft approved by user for {accountOwner}")
+        database.approve_draft(request.emailId, request.accountOwner, request.editedReply)
+        database.log_event("DRAFT_APPROVED", request.emailId, f"Draft approved by user for {request.accountOwner}")
         return {"status": "success"}
     except Exception as e:
         return {"status": "error", "message": str(e)}
